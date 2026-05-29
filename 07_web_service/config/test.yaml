@@ -1,0 +1,39 @@
+# test.yaml — staging / CI
+# APP_ENV=test
+# Model version set by CI pipeline via MODEL_VERSION env var.
+# Allows test environment to run a different version than production.
+
+app:
+  debug: false
+
+model:
+  registry_path: ${MODEL_REGISTRY_PATH}   # e.g. /mnt/nfs/model_registry or s3://bucket/test
+  current_version: ${MODEL_VERSION}        # set by CI: e.g. v1.1.0 (challenger being validated)
+
+api:
+  workers: 2
+  log_level: INFO
+
+database:
+  host: ${DB_HOST}
+  port: ${DB_PORT}
+  name: segmentation_test
+  user: ${DB_USER}
+  password: ${DB_PASSWORD}
+
+redis:
+  host: ${REDIS_HOST}
+  password: ${REDIS_PASSWORD}
+
+prometheus:
+  enabled: true
+
+shadow_mode:
+  enabled: true                    # run shadow predictions in test to validate logs
+  shadow_version: null
+
+security:
+  api_key_enabled: true
+  api_key: ${API_KEY}
+  cors_origins:
+    - "https://staging.example.com"

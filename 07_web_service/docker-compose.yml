@@ -1,0 +1,149 @@
+# ─────────────────────────────────────────────────────────────────────
+# docker-compose.yml — Local development environment
+#
+# Services:
+#   api       : FastAPI segmentation service
+#   postgres  : PostgreSQL for prediction audit log
+#   redis     : Cache for segment lookups
+#   prometheus: Metrics collection
+#   grafana   : Metrics dashboards
+#
+# Usage:
+#   docker-compose up -d          # start all services
+#   docker-compose logs -f api    # tail API logs
+#   docker-compose down           # stop all
+#   docker-compose down -v        # stop all and delete volumes
+# ─────────────────────────────────────────────────────────────────────
+
+version: "3.9"
+
+services:
+
+  # ── Segmentation API ─────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: segmentation-api:latest
+    container_name: seg-api
+    ports:
+      - "8000:8000"     # API
+      - "9090:9090"     # Prometheus metrics
+    environment:
+      - APP_ENV=dev
+      - PORT=8000
+      - WORKERS=1
+      - LOG_LEVEL=DEBUG
+      # Database — matches postgres service below
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=segmentation_dev
+      - DB_USER=seg_user
+      - DB_PASSWORD=devpassword
+      # Redis — matches redis service below
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=
+      # API key — disabled in dev
+      - API_KEY=dev-api-key-not-secret
+    volumes:
+      # Mount model registry from host so changes persist across restarts
+      - ../model_registry:/app/model_registry
+      # Mount segment profiles for /segments endpoint
+      - /mnt/user-data/outputs:/app/data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    networks:
+      - seg-network
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    container_name: seg-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=segmentation_dev
+      - POSTGRES_USER=seg_user
+      - POSTGRES_PASSWORD=devpassword
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seg_user -d segmentation_dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - seg-network
+
+  # ── Redis ─────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: seg-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --save 60 1 --loglevel warning
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - seg-network
+
+  # ── Prometheus ────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: seg-prometheus
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+    restart: unless-stopped
+    networks:
+      - seg-network
+
+  # ── Grafana ───────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:latest
+    container_name: seg-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    networks:
+      - seg-network
+
+volumes:
+  postgres-data:
+  redis-data:
+  prometheus-data:
+  grafana-data:
+
+networks:
+  seg-network:
+    driver: bridge

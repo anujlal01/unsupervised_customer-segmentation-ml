@@ -1,0 +1,88 @@
+# base.yaml — shared defaults across ALL environments
+# Sensitive values use ${ENV_VAR} placeholders — resolved at runtime.
+# NEVER commit real passwords or keys to this file.
+
+app:
+  name: customer-segmentation-api
+  version: "1.0.0"
+  debug: false
+
+model:
+  # registry_path and current_version MUST be set per environment.
+  # base.yaml intentionally leaves them null — fail fast if not set.
+  registry_path: null
+  current_version: null
+  features:
+    - Recency_log
+    - Frequency_log
+    - Monetary_log
+  max_versions: 10
+
+api:
+  host: "0.0.0.0"
+  port: 8000
+  workers: 1
+  log_level: INFO
+  timeout: 30
+  max_body_size: 1048576
+
+database:
+  host: localhost
+  port: 5432
+  name: segmentation_db
+  user: seg_user
+  password: devpassword
+  pool_size: 5
+  max_overflow: 10
+  pool_timeout: 30
+  pool_recycle: 1800
+  echo_sql: false
+
+redis:
+  host: localhost
+  port: 6379
+  password: null
+  db: 0
+  max_connections: 10
+  socket_timeout: 5
+
+prometheus:
+  enabled: true
+  port: 9090
+
+# Shadow mode — receives all traffic, predictions logged but NOT returned.
+# Used to validate new model before any live traffic split.
+shadow_mode:
+  enabled: false
+  shadow_version: null
+
+# Canary — small % of live traffic sent to challenger version.
+# Routing done at LOAD BALANCER level (Nginx weight config).
+# This section is informational — actual routing is in nginx.conf.
+# See infrastructure/nginx.conf for weight configuration.
+canary:
+  enabled: false
+  canary_version: null
+  canary_percentage: 0
+
+alerts:
+  drift_threshold: 0.10
+  error_rate_threshold: 0.05
+  latency_p95_ms: 200
+  low_confidence_threshold: 0.60
+  evaluation_periods: 3
+
+logging:
+  format: json
+  include_request_body: false
+  include_response_body: false
+
+security:
+  api_key_enabled: false
+  api_key_header: X-API-Key
+  api_key: ${API_KEY}
+  cors_origins:
+    - "*"
+  cors_methods:
+    - GET
+    - POST

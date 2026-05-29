@@ -1,0 +1,36 @@
+# dev.yaml — local development
+# APP_ENV=dev
+# Model version fixed for local dev — developer controls this manually.
+
+app:
+  debug: true
+
+model:
+  registry_path: /mnt/user-data/outputs/model_registry
+  current_version: v1.0.0          # developer sets this manually in dev
+
+api:
+  workers: 1
+  log_level: DEBUG
+
+database:
+  host: localhost
+  name: segmentation_dev
+  user: seg_user
+  password: devpassword
+  echo_sql: true
+
+redis:
+  host: localhost
+  password: null
+
+prometheus:
+  enabled: false
+
+security:
+  api_key_enabled: false
+  cors_origins:
+    - "*"
+
+logging:
+  include_request_body: true       # OK in dev — NEVER in prod (PII risk)

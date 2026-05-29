@@ -1,0 +1,74 @@
+# prod.yaml — production
+# APP_ENV=prod
+# ALL sensitive values come from environment variables.
+# Model version injected by deployment pipeline at rollout time.
+# This file contains NO secrets — safe to commit to git.
+#
+# Deployment pipeline sets:
+#   MODEL_VERSION=v1.0.0          (current production version)
+#   MODEL_REGISTRY_PATH=s3://...  (S3 path to model artefacts)
+#
+# To rollback: redeploy with MODEL_VERSION=v0.9.0
+# No code change needed.
+
+app:
+  debug: false
+
+model:
+  registry_path: ${MODEL_REGISTRY_PATH}   # S3 URI or EFS mount in production
+  current_version: ${MODEL_VERSION}        # injected at deploy time by CI/CD
+                                            # e.g. v1.0.0 for current production
+                                            #      v1.1.0 for canary deployment
+
+api:
+  workers: 4                               # 2 x CPU cores + 1 (for 2-core pod)
+  log_level: INFO
+  timeout: 30
+
+database:
+  host: ${DB_HOST}
+  port: ${DB_PORT}
+  name: ${DB_NAME}
+  user: ${DB_USER}
+  password: ${DB_PASSWORD}                 # injected from Kubernetes Secret
+  pool_size: 10
+  max_overflow: 20
+  echo_sql: false
+
+redis:
+  host: ${REDIS_HOST}
+  port: ${REDIS_PORT}
+  password: ${REDIS_PASSWORD}
+  max_connections: 20
+
+prometheus:
+  enabled: true
+  port: 9090
+
+shadow_mode:
+  enabled: false                           # activated via deployment pipeline when needed
+  shadow_version: null
+
+canary:
+  enabled: false                           # routing controlled by Nginx, not application
+  canary_version: null                     # informational only — set when canary active
+
+alerts:
+  drift_threshold: 0.10
+  error_rate_threshold: 0.05
+  latency_p95_ms: 200
+
+logging:
+  format: json
+  include_request_body: false              # NEVER log request bodies in prod (PII)
+  include_response_body: false
+
+security:
+  api_key_enabled: true
+  api_key: ${API_KEY}
+  cors_origins:
+    - "https://app.example.com"
+    - "https://dashboard.example.com"
+  cors_methods:
+    - GET
+    - POST

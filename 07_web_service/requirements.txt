@@ -1,0 +1,33 @@
+# ─────────────────────────────────────────────────────────────────────
+# requirements.txt — pinned versions for reproducible builds
+# Generate lock file with: pip-compile requirements.txt
+# ─────────────────────────────────────────────────────────────────────
+
+# Web framework
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+python-multipart==0.0.6   # for form data support
+
+# Data validation
+pydantic==2.5.3
+
+# ML
+scikit-learn==1.4.0
+numpy==1.26.3
+pandas==2.1.4
+
+# Configuration
+pyyaml==6.0.1
+
+# Database
+sqlalchemy==2.0.25
+psycopg2-binary==2.9.9    # PostgreSQL driver
+
+# Cache
+redis==5.0.1
+
+# Observability
+prometheus-client==0.19.0
+
+# HTTP client (for health check tests)
+httpx==0.26.0

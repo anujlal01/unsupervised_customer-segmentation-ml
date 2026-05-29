@@ -1,0 +1,260 @@
+# ─────────────────────────────────────────────────────────────────────
+# deployment-v1.0.0.yaml — Production deployment manifest
+#
+# This is ONE of two deployments in the canary/A/B architecture.
+# A separate deployment exists for the canary version (v1.1.0).
+# Nginx load balancer distributes traffic between both deployments.
+#
+# Key design decisions:
+#   - MODEL_VERSION injected via env var (not hardcoded)
+#   - Secrets come from Kubernetes Secrets (not ConfigMap)
+#   - Non-root container user (security)
+#   - Resource limits prevent noisy-neighbour problems
+#   - RollingUpdate strategy for zero-downtime deploys
+#   - Readiness probe prevents traffic before model is loaded
+# ─────────────────────────────────────────────────────────────────────
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: seg-api-v1-0-0
+  namespace: default
+  labels:
+    app: seg-api
+    version: v1.0.0
+    environment: production
+spec:
+  replicas: 3                          # 3 pods for HA
+  selector:
+    matchLabels:
+      app: seg-api
+      version: v1.0.0
+
+  # RollingUpdate: replace pods one at a time.
+  # maxUnavailable=0: never reduce capacity below 3 during update.
+  # maxSurge=1: allow one extra pod during update.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  template:
+    metadata:
+      labels:
+        app: seg-api
+        version: v1.0.0
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      # Run as non-root for security
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+
+      containers:
+        - name: seg-api
+          image: your-registry/segmentation-api:v1.0.0
+          imagePullPolicy: Always
+
+          ports:
+            - name: http
+              containerPort: 8000
+            - name: metrics
+              containerPort: 9090
+
+          env:
+            # Environment — controls which config yaml is loaded
+            - name: APP_ENV
+              value: "prod"
+
+            # Model version — set by deployment pipeline.
+            # This is v1.0.0 for the production deployment.
+            # Canary deployment sets this to v1.1.0.
+            # Rollback = redeploy with previous version value.
+            - name: MODEL_VERSION
+              value: "v1.0.0"
+
+            # Registry path — S3 or EFS in production
+            - name: MODEL_REGISTRY_PATH
+              value: "s3://my-company/model-registry"
+
+            # Database — from Kubernetes Secret (never hardcoded)
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: seg-db-secret
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: seg-db-secret
+                  key: port
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: seg-db-secret
+                  key: dbname
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: seg-db-secret
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: seg-db-secret
+                  key: password
+
+            # Redis — from Kubernetes Secret
+            - name: REDIS_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: seg-redis-secret
+                  key: host
+            - name: REDIS_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: seg-redis-secret
+                  key: port
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: seg-redis-secret
+                  key: password
+
+            # API key — from Kubernetes Secret
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seg-api-secret
+                  key: api_key
+
+            # Workers: 2 x CPU limit + 1
+            - name: WORKERS
+              value: "4"
+
+          # Resource limits prevent one pod consuming all node resources
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "1000m"
+
+          # Liveness probe: restart pod if /health fails 3 times
+          # Checks every 30s with 10s timeout
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 60    # wait 60s for model to load
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+
+          # Readiness probe: only send traffic when model is ready
+          # Pod removed from Service endpoints until this passes
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          volumeMounts:
+            - name: model-registry
+              mountPath: /app/model_registry
+              readOnly: true
+
+      volumes:
+        # Mount model artefacts from shared storage (EFS or PVC)
+        # In production this is an EFS volume shared across all pods
+        - name: model-registry
+          persistentVolumeClaim:
+            claimName: model-registry-pvc
+
+---
+# ─────────────────────────────────────────────────────────────────────
+# Service — stable endpoint for v1.0.0 pods
+#
+# LB (Nginx) talks to this Service, not individual pod IPs.
+# kube-proxy routes Service → healthy pods (round-robin).
+#
+# sessionAffinity: None
+#   Within v1.0.0 group, all pods are identical.
+#   Round-robin is correct — no pod stickiness needed.
+#   Pod stickiness would create hotspots with zero benefit.
+# ─────────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: seg-api-v1-0-0-service
+  namespace: default
+  labels:
+    app: seg-api
+    version: v1.0.0
+spec:
+  selector:
+    app: seg-api
+    version: v1.0.0
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+  sessionAffinity: None            # round-robin within version group
+  type: ClusterIP                  # internal only — LB is external
+
+---
+# ─────────────────────────────────────────────────────────────────────
+# HorizontalPodAutoscaler — scale based on CPU and latency
+#
+# Scale triggers (from our architecture discussion):
+#   CPU > 70%          → add pods
+#   CPU < 30% (5 min)  → remove pods
+#   Min 2 pods for HA, Max 20 pods
+# ─────────────────────────────────────────────────────────────────────
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: seg-api-v1-0-0-hpa
+  namespace: default
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: seg-api-v1-0-0
+  minReplicas: 2
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70     # scale out when CPU > 70%
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300    # wait 5 min before scaling down
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60              # remove max 1 pod per minute
+    scaleUp:
+      stabilizationWindowSeconds: 30     # scale up quickly
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 30              # add max 2 pods per 30s
